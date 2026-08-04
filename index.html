@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>实时同步抽签系统（自动识别分组）</title>
+    <title>稳定版抽签系统</title>
     <style>
         :root {
             --bg: #f0f4f8; --card-bg: #fff; --primary: #4A6CF7; --success: #10b981;
@@ -52,9 +52,11 @@
         </div>
     </div>
 
-    <div class="container" id="mainContainer"></div>
+    <div class="container" id="mainContainer">
+        <div style="text-align:center; padding:40px; color:#64748b;">⏳ 加载中...</div>
+    </div>
 
-    <!-- 抽签弹窗（参与者专用） -->
+    <!-- 抽签弹窗 -->
     <div class="modal-overlay" id="drawModal" style="display:none;">
         <div class="modal">
             <h3 id="modalGroupName"></h3>
@@ -65,7 +67,7 @@
         </div>
     </div>
 
-    <!-- 管理员分组编辑弹窗 -->
+    <!-- 分组编辑弹窗 -->
     <div class="modal-overlay" id="groupModal" style="display:none;">
         <div class="modal">
             <h3 id="groupModalTitle">添加分组</h3>
@@ -84,50 +86,82 @@
     </div>
 
     <script>
-        // ========== 配置区域（请替换成你自己的值） ==========
-        const MASTER_KEY = '$2a$10$2YFzqWFq2I08aHnSHEMyOuU4jx.S92ML7lib9xSOeJChnXKKMotJa';   // 从 jsonbin.io 获取
-        const BIN_ID = '6a716312da38895dfeb676cd';           // 创建 bin 后获得
+        // ========== 配置区域 ==========
+        const MASTER_KEY = '$2a$10$2YFzqWFq2I08aHnSHEMyOuU4jx.S92ML7lib9xSOeJChnXKKMotJa';
+        const BIN_ID = '6a716312da38895dfeb676cd';
         const API_URL = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
         const HEADERS = {
             'Content-Type': 'application/json',
             'X-Master-Key': MASTER_KEY
         };
+        const CACHE_KEY = 'lottery_stable_backup';
 
-        // ========== 应用状态 ==========
         let groups = [];
         const urlParams = new URLSearchParams(window.location.search);
         const mode = urlParams.get('mode') || 'admin';
         let currentParticipantGroup = null;
         let currentParticipantMember = null;
 
-        // ========== 云端数据读写 ==========
+        // 加载本地缓存（立即返回，不等待网络）
+        function loadLocalCache() {
+            const cached = localStorage.getItem(CACHE_KEY);
+            if (cached) {
+                try {
+                    return JSON.parse(cached);
+                } catch (e) {}
+            }
+            return null;
+        }
+
+        // 保存本地缓存
+        function saveLocalCache(data) {
+            localStorage.setItem(CACHE_KEY, JSON.stringify(data));
+        }
+
+        // 云端加载（带超时和重试）
         async function loadFromCloud() {
             try {
-                const res = await fetch(API_URL, { headers: HEADERS });
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 8000); // 8秒超时
+                const res = await fetch(API_URL, { headers: HEADERS, signal: controller.signal });
+                clearTimeout(timeoutId);
+                if (!res.ok) throw new Error('云端响应失败');
                 const json = await res.json();
-                return json.record.groups || [];
+                const data = json.record.groups || [];
+                saveLocalCache(data);
+                return data;
             } catch (e) {
-                const cached = localStorage.getItem('lottery_backup');
-                return cached ? JSON.parse(cached) : [];
+                console.warn('云端加载失败，尝试使用本地缓存', e);
+                const cached = loadLocalCache();
+                if (cached) {
+                    showToast('⚠️ 当前使用离线数据，部分更新可能未同步');
+                    return cached;
+                }
+                return [];
             }
         }
 
+        // 云端保存（失败则仅保存本地）
         async function saveToCloud(newGroups) {
+            saveLocalCache(newGroups);
             try {
-                await fetch(API_URL, {
+                const controller = new AbortController();
+                const timeoutId = setTimeout(() => controller.abort(), 8000);
+                const res = await fetch(API_URL, {
                     method: 'PUT',
                     headers: HEADERS,
-                    body: JSON.stringify({ groups: newGroups })
+                    body: JSON.stringify({ groups: newGroups }),
+                    signal: controller.signal
                 });
-                localStorage.setItem('lottery_backup', JSON.stringify(newGroups));
+                clearTimeout(timeoutId);
+                if (!res.ok) throw new Error('保存失败');
                 return true;
             } catch (e) {
-                showToast('网络错误，保存失败，请重试', true);
+                showToast('⚠️ 保存到云端失败，但数据已保留在本地。请稍后重试操作。', true);
                 return false;
             }
         }
 
-        // ========== 工具函数 ==========
         function shuffleArray(arr) {
             const a = [...arr];
             for (let i = a.length - 1; i > 0; i--) {
@@ -160,14 +194,18 @@
             toast.style.background = isError ? '#dc2626' : '#1e293b';
             toast.textContent = msg;
             document.body.appendChild(toast);
-            setTimeout(() => toast.remove(), 2500);
+            setTimeout(() => toast.remove(), 3000);
         }
 
-        // ========== 管理员界面渲染 ==========
+        // ========== 渲染 ==========
         function renderAdmin() {
             document.getElementById('modeTitle').textContent = '管理员后台';
             document.getElementById('adminActions').style.display = 'flex';
             const container = document.getElementById('mainContainer');
+            if (!groups.length) {
+                container.innerHTML = '<div style="text-align:center; padding:40px; color:#64748b;">还没有分组，点击右上角添加</div>';
+                return;
+            }
             container.innerHTML = groups.map(g => {
                 const drawnCount = g.members.filter(m => m.number !== null).length;
                 const allDrawn = g.members.length > 0 && drawnCount === g.members.length;
@@ -202,7 +240,6 @@
             }).join('');
         }
 
-        // ========== 参与者界面渲染（新版：直接输入姓名） ==========
         function renderParticipant() {
             document.getElementById('modeTitle').textContent = '👤 参与抽签';
             document.getElementById('adminActions').style.display = 'none';
@@ -221,7 +258,6 @@
                             验证并抽签
                         </button>
                     </div>
-                    <!-- 各组抽签进度展示 -->
                     <div id="allGroupsSummary" style="margin-top:24px;">
                         ${groups.map(g => {
                             const drawn = g.members.filter(m => m.number !== null).length;
@@ -236,7 +272,7 @@
             `;
         }
 
-        // ========== 管理员操作函数 ==========
+        // ========== 管理员操作 ==========
         window.addMembers = async function(groupId) {
             const input = document.getElementById('addInput_' + groupId);
             const raw = input.value.trim();
@@ -250,16 +286,15 @@
                 }
             });
             input.value = '';
-            if (await saveToCloud(groups)) {
-                renderAdmin();
-                showToast('成员已添加');
-            }
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
         window.removeMember = async function(groupId, index) {
             const group = groups.find(g => g.id === groupId);
             group.members.splice(index, 1);
-            if (await saveToCloud(groups)) renderAdmin();
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
         window.drawGroup = async function(groupId) {
@@ -267,7 +302,7 @@
             if (!group || group.members.length === 0) return;
             const rangeSize = group.rangeEnd - group.rangeStart + 1;
             if (group.members.length > rangeSize) {
-                showToast('人数超出范围，无法抽签', true);
+                showToast('人数超出范围', true);
                 return;
             }
             const available = getAvailableNumbers(group);
@@ -280,16 +315,15 @@
             group.members.forEach(m => {
                 if (m.number === null) m.number = shuffled[idx++];
             });
-            if (await saveToCloud(groups)) {
-                renderAdmin();
-                showToast('抽签完成');
-            }
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
         window.resetGroup = async function(groupId) {
             const group = groups.find(g => g.id === groupId);
             group.members.forEach(m => m.number = null);
-            if (await saveToCloud(groups)) renderAdmin();
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
         window.drawAllGroups = async function() {
@@ -312,19 +346,18 @@
                     if (m.number === null) m.number = shuffled[idx++];
                 });
             }
-            if (await saveToCloud(groups)) {
-                renderAdmin();
-                showToast('全部抽签完成');
-            }
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
         window.resetAllGroups = async function() {
             if(!confirm('确定清除所有抽签结果？')) return;
             groups.forEach(g => g.members.forEach(m => m.number = null));
-            if (await saveToCloud(groups)) renderAdmin();
+            await saveToCloud(groups);
+            renderAdmin();
         };
 
-        // 分组编辑弹窗
+        // 分组编辑
         let editingGroupId = null;
         window.openAddGroupModal = function() {
             editingGroupId = null;
@@ -363,10 +396,9 @@
             } else {
                 groups.push({ id: Date.now().toString(), name, rangeStart: start, rangeEnd: end, members: [] });
             }
-            if (await saveToCloud(groups)) {
-                closeGroupModal();
-                renderAdmin();
-            }
+            await saveToCloud(groups);
+            closeGroupModal();
+            renderAdmin();
         };
 
         window.copyParticipantLink = function() {
@@ -375,7 +407,7 @@
                 .catch(() => prompt('请手动复制:', url));
         };
 
-        // ========== 参与者全局验证 ==========
+        // ========== 参与者验证与抽签 ==========
         window.globalVerify = async function() {
             const name = document.getElementById('globalNameInput').value.trim();
             const errorEl = document.getElementById('globalError');
@@ -384,7 +416,7 @@
                 errorEl.style.display = 'block';
                 return;
             }
-            // 重新拉取最新数据
+            // 尝试从云端拉最新数据
             groups = await loadFromCloud();
             let foundGroup = null;
             let foundMember = null;
@@ -410,7 +442,6 @@
                 errorEl.style.display = 'block';
                 return;
             }
-            // 验证通过，显示抽签弹窗
             currentParticipantGroup = foundGroup;
             currentParticipantMember = foundMember;
             document.getElementById('modalGroupName').textContent = foundGroup.name;
@@ -421,7 +452,6 @@
             document.getElementById('drawModal').style.display = 'flex';
         };
 
-        // 参与者实际抽签
         window.participantDraw = async function() {
             groups = await loadFromCloud();
             const group = groups.find(g => g.id === currentParticipantGroup.id);
@@ -439,20 +469,22 @@
             }
             const picked = available[Math.floor(Math.random() * available.length)];
             member.number = picked;
-            if (await saveToCloud(groups)) {
+            const success = await saveToCloud(groups);
+            if (success) {
                 document.getElementById('drawResult').textContent = `你抽到了 ${picked} 号！`;
                 document.getElementById('drawButton').disabled = true;
                 setTimeout(() => {
                     document.getElementById('drawModal').style.display = 'none';
-                    renderParticipant(); // 刷新进度
+                    renderParticipant();
                 }, 2500);
             } else {
-                member.number = null;
-                showToast('抽签失败，请重试', true);
+                // 保存失败，但本地仍记录了结果（saveToCloud 内部已保存本地缓存）
+                document.getElementById('drawResult').textContent = `你抽到了 ${picked} 号！（本地记录，请等待管理员同步）`;
+                document.getElementById('drawButton').disabled = true;
             }
         };
 
-        // 弹窗关闭事件
+        // 弹窗关闭
         document.getElementById('drawModal').addEventListener('click', function(e) {
             if (e.target === this) document.getElementById('drawModal').style.display = 'none';
         });
@@ -460,22 +492,32 @@
             if (e.target === this) closeGroupModal();
         });
 
-        // ========== 初始化 ==========
+        // ========== 初始化（带缓存优化） ==========
         async function init() {
-            groups = await loadFromCloud();
-            if (groups.length === 0 && mode === 'admin') {
-                // 首次运行，创建示例分组
-                groups = [
-                    { id: '1', name: '第一组', rangeStart: 1, rangeEnd: 10, members: [] }
-                ];
-                await saveToCloud(groups);
-            }
-            if (mode === 'admin') {
-                renderAdmin();
+            // 1. 立即加载本地缓存
+            const cached = loadLocalCache();
+            if (cached) {
+                groups = cached;
+                if (mode === 'admin') renderAdmin();
+                else renderParticipant();
             } else {
-                renderParticipant();
+                // 没有缓存，显示加载状态（已在 HTML 中预设）
+            }
+            // 2. 后台尝试从云端同步
+            const fresh = await loadFromCloud();
+            if (fresh.length > 0 || !cached) {
+                groups = fresh;
+                if (mode === 'admin') renderAdmin();
+                else renderParticipant();
+            }
+            // 如果是管理员且云端无数据，自动创建示例（但不覆盖已有缓存）
+            if (mode === 'admin' && groups.length === 0) {
+                groups = [{ id: '1', name: '第一组', rangeStart: 1, rangeEnd: 10, members: [] }];
+                await saveToCloud(groups);
+                renderAdmin();
             }
         }
+
         init();
     </script>
 </body>
