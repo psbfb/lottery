@@ -3,7 +3,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>稳定版抽签系统</title>
+    <title>第十五届中国创新创业大赛 · 复赛答辩抽签</title>
     <style>
         :root {
             --bg: #f0f4f8; --card-bg: #fff; --primary: #4A6CF7; --success: #10b981;
@@ -43,12 +43,12 @@
 </head>
 <body>
     <div class="header">
-        <h1><span>🎯</span> <span id="modeTitle">分组抽签</span></h1>
+        <h1><span>🏆</span> <span id="modeTitle">复赛答辩抽签</span></h1>
         <div id="adminActions" style="display:flex; gap:8px; flex-wrap:wrap;">
-            <button class="btn btn-primary" onclick="drawAllGroups()">🎲 全部抽签</button>
-            <button class="btn btn-outline" onclick="resetAllGroups()">🔄 全部重置</button>
-            <button class="btn btn-outline" onclick="copyParticipantLink()">🔗 生成参与者链接</button>
-            <button class="btn btn-outline btn-sm" onclick="openAddGroupModal()">+ 添加分组</button>
+            <button class="btn btn-primary" onclick="drawAllGroups()">🎲 全部抽取序号</button>
+            <button class="btn btn-outline" onclick="resetAllGroups()">🔄 全部重置序号</button>
+            <button class="btn btn-outline" onclick="copyParticipantLink()">🔗 生成企业/团队入口链接</button>
+            <button class="btn btn-outline btn-sm" onclick="openAddGroupModal()">+ 添加答辩分组</button>
         </div>
     </div>
 
@@ -62,7 +62,7 @@
             <h3 id="modalGroupName"></h3>
             <p style="color:#64748b; font-size:0.85rem;" id="modalRangeHint"></p>
             <p id="welcomeMsg" style="font-size:1.1rem; margin:12px 0;"></p>
-            <button class="btn btn-primary" id="drawButton" onclick="participantDraw()" style="font-size:1.1rem; padding:12px 32px; margin:16px 0;">🎲 抽签</button>
+            <button class="btn btn-primary" id="drawButton" onclick="participantDraw()" style="font-size:1.1rem; padding:12px 32px; margin:16px 0;">🎲 抽取答辩序号</button>
             <div id="drawResult" style="font-size:1.5rem; font-weight:700; color:#059669; margin-top:8px;"></div>
         </div>
     </div>
@@ -70,12 +70,12 @@
     <!-- 分组编辑弹窗 -->
     <div class="modal-overlay" id="groupModal" style="display:none;">
         <div class="modal">
-            <h3 id="groupModalTitle">添加分组</h3>
-            <input type="text" id="gName" placeholder="分组名称">
+            <h3 id="groupModalTitle">添加答辩分组</h3>
+            <input type="text" id="gName" placeholder="答辩分组名称">
             <div style="display:flex; gap:8px; align-items:center; margin:8px 0;">
-                <input type="number" id="gStart" placeholder="起始" min="1">
+                <input type="number" id="gStart" placeholder="起始序号" min="1">
                 <span>—</span>
-                <input type="number" id="gEnd" placeholder="结束" min="1">
+                <input type="number" id="gEnd" placeholder="结束序号" min="1">
             </div>
             <div class="error" id="groupError"></div>
             <div style="margin-top:16px; text-align:right;">
@@ -86,7 +86,7 @@
     </div>
 
     <script>
-        // ========== 配置区域 ==========
+        // ========== 配置区域（请替换成你自己的值） ==========
         const MASTER_KEY = '$2a$10$2YFzqWFq2I08aHnSHEMyOuU4jx.S92ML7lib9xSOeJChnXKKMotJa';
         const BIN_ID = '6a716312da38895dfeb676cd';
         const API_URL = `https://api.jsonbin.io/v3/b/${BIN_ID}`;
@@ -94,7 +94,7 @@
             'Content-Type': 'application/json',
             'X-Master-Key': MASTER_KEY
         };
-        const CACHE_KEY = 'lottery_stable_backup';
+        const CACHE_KEY = 'lottery_stable_backup_v2';
 
         let groups = [];
         const urlParams = new URLSearchParams(window.location.search);
@@ -102,27 +102,22 @@
         let currentParticipantGroup = null;
         let currentParticipantMember = null;
 
-        // 加载本地缓存（立即返回，不等待网络）
         function loadLocalCache() {
             const cached = localStorage.getItem(CACHE_KEY);
             if (cached) {
-                try {
-                    return JSON.parse(cached);
-                } catch (e) {}
+                try { return JSON.parse(cached); } catch (e) {}
             }
             return null;
         }
 
-        // 保存本地缓存
         function saveLocalCache(data) {
             localStorage.setItem(CACHE_KEY, JSON.stringify(data));
         }
 
-        // 云端加载（带超时和重试）
         async function loadFromCloud() {
             try {
                 const controller = new AbortController();
-                const timeoutId = setTimeout(() => controller.abort(), 8000); // 8秒超时
+                const timeoutId = setTimeout(() => controller.abort(), 8000);
                 const res = await fetch(API_URL, { headers: HEADERS, signal: controller.signal });
                 clearTimeout(timeoutId);
                 if (!res.ok) throw new Error('云端响应失败');
@@ -131,7 +126,7 @@
                 saveLocalCache(data);
                 return data;
             } catch (e) {
-                console.warn('云端加载失败，尝试使用本地缓存', e);
+                console.warn('云端加载失败，使用本地缓存', e);
                 const cached = loadLocalCache();
                 if (cached) {
                     showToast('⚠️ 当前使用离线数据，部分更新可能未同步');
@@ -141,7 +136,6 @@
             }
         }
 
-        // 云端保存（失败则仅保存本地）
         async function saveToCloud(newGroups) {
             saveLocalCache(newGroups);
             try {
@@ -157,7 +151,7 @@
                 if (!res.ok) throw new Error('保存失败');
                 return true;
             } catch (e) {
-                showToast('⚠️ 保存到云端失败，但数据已保留在本地。请稍后重试操作。', true);
+                showToast('⚠️ 保存到云端失败，但数据已保留在本地。请稍后重试。', true);
                 return false;
             }
         }
@@ -199,11 +193,11 @@
 
         // ========== 渲染 ==========
         function renderAdmin() {
-            document.getElementById('modeTitle').textContent = '管理员后台';
+            document.getElementById('modeTitle').textContent = '大赛分组管理';
             document.getElementById('adminActions').style.display = 'flex';
             const container = document.getElementById('mainContainer');
             if (!groups.length) {
-                container.innerHTML = '<div style="text-align:center; padding:40px; color:#64748b;">还没有分组，点击右上角添加</div>';
+                container.innerHTML = '<div style="text-align:center; padding:40px; color:#64748b;">还没有添加答辩分组，点击右上角添加</div>';
                 return;
             }
             container.innerHTML = groups.map(g => {
@@ -214,14 +208,14 @@
                 <div class="${cardClass}">
                     <div class="group-card-header">
                         <strong>${escapeHtml(g.name)}</strong>
-                        <span class="group-range">${g.rangeStart} - ${g.rangeEnd}</span>
+                        <span class="group-range">答辩序号 ${g.rangeStart} - ${g.rangeEnd}</span>
                     </div>
                     <ul class="member-list">
                         ${g.members.map((m, i) => `
                             <li class="member-item">
                                 <span>${escapeHtml(m.name)}</span>
                                 <span class="member-number ${m.number ? 'drawn' : 'pending'}">
-                                    ${m.number ? '🎫 '+m.number+' 号' : '待抽签'}
+                                    ${m.number ? '🎫 '+m.number+' 号' : '待抽号'}
                                 </span>
                                 <button style="background:none;border:none;color:#cbd5e1;cursor:pointer;" 
                                     onclick="removeMember('${g.id}', ${i})">×</button>
@@ -229,10 +223,10 @@
                         `).join('')}
                     </ul>
                     <div style="padding:12px; border-top:1px solid #f1f5f9; display:flex; gap:8px;">
-                        <input type="text" placeholder="批量添加成员" id="addInput_${g.id}" 
+                        <input type="text" placeholder="批量添加企业/团队" id="addInput_${g.id}" 
                             style="flex:1; padding:6px; border:1px solid #ddd; border-radius:20px; padding-left:12px;">
                         <button class="btn btn-primary btn-sm" onclick="addMembers('${g.id}')">添加</button>
-                        <button class="btn btn-outline btn-sm" onclick="drawGroup('${g.id}')">抽签</button>
+                        <button class="btn btn-outline btn-sm" onclick="drawGroup('${g.id}')">抽号</button>
                         <button class="btn btn-outline btn-sm" onclick="resetGroup('${g.id}')">重置</button>
                         <button class="btn btn-outline btn-sm" onclick="editGroup('${g.id}')">编辑</button>
                     </div>
@@ -241,21 +235,21 @@
         }
 
         function renderParticipant() {
-            document.getElementById('modeTitle').textContent = '👤 参与抽签';
+            document.getElementById('modeTitle').textContent = '👤 企业/团队抽签';
             document.getElementById('adminActions').style.display = 'none';
             const container = document.getElementById('mainContainer');
             container.innerHTML = `
                 <div style="max-width:500px; margin:40px auto; text-align:center;">
                     <div style="background:#fff; padding:32px; border-radius:16px; box-shadow:0 8px 30px rgba(0,0,0,0.08);">
-                        <h2 style="margin-bottom:8px;">🎯 请输入你的姓名</h2>
-                        <p style="color:#64748b; margin-bottom:24px;">系统会自动识别你所在的分组</p>
-                        <input type="text" id="globalNameInput" placeholder="输入姓名" 
+                        <h2 style="margin-bottom:8px;">🏆 第十五届中国创新创业大赛 · 复赛</h2>
+                        <p style="color:#64748b; margin-bottom:24px;">输入企业/团队全称，系统将自动匹配答辩分组并抽取序号</p>
+                        <input type="text" id="globalNameInput" placeholder="请输入企业或团队全称" 
                                style="width:100%; padding:14px; font-size:1.1rem; border:2px solid #e2e8f0; border-radius:12px; text-align:center; outline:none;"
                                autofocus>
                         <div id="globalError" style="color:#dc2626; font-size:0.9rem; margin-top:8px; display:none;"></div>
                         <button class="btn btn-primary" onclick="globalVerify()" 
                                 style="margin-top:20px; font-size:1.1rem; padding:12px 32px; width:100%;">
-                            验证并抽签
+                            验证并抽取答辩序号
                         </button>
                     </div>
                     <div id="allGroupsSummary" style="margin-top:24px;">
@@ -264,7 +258,7 @@
                             return `
                             <div style="background:#fff; padding:12px 16px; margin-bottom:8px; border-radius:8px; display:flex; justify-content:space-between; border-left:4px solid ${drawn === g.members.length ? '#10b981' : '#e2e8f0'};">
                                 <span>${g.name}</span>
-                                <span style="color:#64748b;">已抽 ${drawn}/${g.members.length}</span>
+                                <span style="color:#64748b;">已抽号 ${drawn}/${g.members.length}</span>
                             </div>`;
                         }).join('')}
                     </div>
@@ -302,12 +296,12 @@
             if (!group || group.members.length === 0) return;
             const rangeSize = group.rangeEnd - group.rangeStart + 1;
             if (group.members.length > rangeSize) {
-                showToast('人数超出范围', true);
+                showToast('参赛单位数量超出序号范围，请调整分组', true);
                 return;
             }
             const available = getAvailableNumbers(group);
             if (available.length < group.members.filter(m => m.number === null).length) {
-                showToast('可用号码不足', true);
+                showToast('可用答辩序号不足', true);
                 return;
             }
             const shuffled = shuffleArray(available);
@@ -329,7 +323,7 @@
         window.drawAllGroups = async function() {
             for (let g of groups) {
                 if (g.members.length > (g.rangeEnd - g.rangeStart + 1)) {
-                    showToast(`分组【${g.name}】人数超出范围`, true);
+                    showToast(`分组【${g.name}】参赛单位数量超出范围`, true);
                     return;
                 }
             }
@@ -337,7 +331,7 @@
                 const available = getAvailableNumbers(g);
                 const need = g.members.filter(m => m.number === null).length;
                 if (available.length < need) {
-                    showToast(`分组【${g.name}】可用号码不足`, true);
+                    showToast(`分组【${g.name}】可用答辩序号不足`, true);
                     return;
                 }
                 const shuffled = shuffleArray(available);
@@ -351,7 +345,7 @@
         };
 
         window.resetAllGroups = async function() {
-            if(!confirm('确定清除所有抽签结果？')) return;
+            if(!confirm('确定清除所有答辩序号吗？此操作不可恢复。')) return;
             groups.forEach(g => g.members.forEach(m => m.number = null));
             await saveToCloud(groups);
             renderAdmin();
@@ -361,7 +355,7 @@
         let editingGroupId = null;
         window.openAddGroupModal = function() {
             editingGroupId = null;
-            document.getElementById('groupModalTitle').textContent = '添加分组';
+            document.getElementById('groupModalTitle').textContent = '添加答辩分组';
             document.getElementById('gName').value = '';
             document.getElementById('gStart').value = 1;
             document.getElementById('gEnd').value = 10;
@@ -371,7 +365,7 @@
         window.editGroup = function(groupId) {
             const g = groups.find(x => x.id === groupId);
             editingGroupId = groupId;
-            document.getElementById('groupModalTitle').textContent = '编辑分组';
+            document.getElementById('groupModalTitle').textContent = '编辑答辩分组';
             document.getElementById('gName').value = g.name;
             document.getElementById('gStart').value = g.rangeStart;
             document.getElementById('gEnd').value = g.rangeEnd;
@@ -386,7 +380,7 @@
             const start = parseInt(document.getElementById('gStart').value);
             const end = parseInt(document.getElementById('gEnd').value);
             if (!name || isNaN(start) || isNaN(end) || start > end) {
-                document.getElementById('groupError').textContent = '填写有误';
+                document.getElementById('groupError').textContent = '请填写完整且正确的答辩分组信息';
                 document.getElementById('groupError').style.display = 'block';
                 return;
             }
@@ -403,7 +397,7 @@
 
         window.copyParticipantLink = function() {
             const url = window.location.origin + window.location.pathname + '?mode=draw';
-            navigator.clipboard.writeText(url).then(() => showToast('参与者链接已复制'))
+            navigator.clipboard.writeText(url).then(() => showToast('企业/团队入口链接已复制，可生成二维码'))
                 .catch(() => prompt('请手动复制:', url));
         };
 
@@ -412,11 +406,10 @@
             const name = document.getElementById('globalNameInput').value.trim();
             const errorEl = document.getElementById('globalError');
             if (!name) {
-                errorEl.textContent = '请输入姓名';
+                errorEl.textContent = '请输入企业或团队全称';
                 errorEl.style.display = 'block';
                 return;
             }
-            // 尝试从云端拉最新数据
             groups = await loadFromCloud();
             let foundGroup = null;
             let foundMember = null;
@@ -424,7 +417,7 @@
                 const member = group.members.find(m => m.name === name);
                 if (member) {
                     if (foundGroup) {
-                        errorEl.textContent = '姓名在多个分组中存在，请联系管理员确认';
+                        errorEl.textContent = '该名称在多个分组中存在，请联系大赛工作人员确认';
                         errorEl.style.display = 'block';
                         return;
                     }
@@ -433,19 +426,19 @@
                 }
             }
             if (!foundGroup) {
-                errorEl.textContent = '未找到该姓名，请确认是否已录入';
+                errorEl.textContent = '未找到该企业/团队，请确认名称是否与系统录入一致';
                 errorEl.style.display = 'block';
                 return;
             }
             if (foundMember.number !== null) {
-                errorEl.textContent = `你已抽过签，号码是 ${foundMember.number}`;
+                errorEl.textContent = `贵单位已抽取过答辩序号：${foundMember.number} 号`;
                 errorEl.style.display = 'block';
                 return;
             }
             currentParticipantGroup = foundGroup;
             currentParticipantMember = foundMember;
             document.getElementById('modalGroupName').textContent = foundGroup.name;
-            document.getElementById('modalRangeHint').textContent = `序号范围：${foundGroup.rangeStart} - ${foundGroup.rangeEnd}`;
+            document.getElementById('modalRangeHint').textContent = `答辩序号范围：${foundGroup.rangeStart} - ${foundGroup.rangeEnd}`;
             document.getElementById('welcomeMsg').textContent = `欢迎，${name}！（${foundGroup.name}）`;
             document.getElementById('drawResult').textContent = '';
             document.getElementById('drawButton').disabled = false;
@@ -458,28 +451,27 @@
             if (!group) return;
             const member = group.members.find(m => m.name === currentParticipantMember.name);
             if (!member || member.number !== null) {
-                document.getElementById('drawResult').textContent = '你已经抽过号了：' + (member ? member.number : '');
+                document.getElementById('drawResult').textContent = '贵单位已抽取过答辩序号：' + (member ? member.number : '');
                 document.getElementById('drawButton').disabled = true;
                 return;
             }
             const available = getAvailableNumbers(group);
             if (available.length === 0) {
-                showToast('该组所有号码已被抽完', true);
+                showToast('本组所有答辩序号已抽取完毕', true);
                 return;
             }
             const picked = available[Math.floor(Math.random() * available.length)];
             member.number = picked;
             const success = await saveToCloud(groups);
             if (success) {
-                document.getElementById('drawResult').textContent = `你抽到了 ${picked} 号！`;
+                document.getElementById('drawResult').textContent = `🎉 贵单位答辩序号为：${picked} 号`;
                 document.getElementById('drawButton').disabled = true;
                 setTimeout(() => {
                     document.getElementById('drawModal').style.display = 'none';
                     renderParticipant();
-                }, 2500);
+                }, 3000);
             } else {
-                // 保存失败，但本地仍记录了结果（saveToCloud 内部已保存本地缓存）
-                document.getElementById('drawResult').textContent = `你抽到了 ${picked} 号！（本地记录，请等待管理员同步）`;
+                document.getElementById('drawResult').textContent = `🎉 贵单位答辩序号为：${picked} 号（本地记录，请等待管理员同步）`;
                 document.getElementById('drawButton').disabled = true;
             }
         };
@@ -492,27 +484,22 @@
             if (e.target === this) closeGroupModal();
         });
 
-        // ========== 初始化（带缓存优化） ==========
+        // ========== 初始化 ==========
         async function init() {
-            // 1. 立即加载本地缓存
             const cached = loadLocalCache();
             if (cached) {
                 groups = cached;
                 if (mode === 'admin') renderAdmin();
                 else renderParticipant();
-            } else {
-                // 没有缓存，显示加载状态（已在 HTML 中预设）
             }
-            // 2. 后台尝试从云端同步
             const fresh = await loadFromCloud();
             if (fresh.length > 0 || !cached) {
                 groups = fresh;
                 if (mode === 'admin') renderAdmin();
                 else renderParticipant();
             }
-            // 如果是管理员且云端无数据，自动创建示例（但不覆盖已有缓存）
             if (mode === 'admin' && groups.length === 0) {
-                groups = [{ id: '1', name: '第一组', rangeStart: 1, rangeEnd: 10, members: [] }];
+                groups = [{ id: '1', name: '第一答辩组', rangeStart: 1, rangeEnd: 10, members: [] }];
                 await saveToCloud(groups);
                 renderAdmin();
             }
