@@ -3,9 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>实时同步分组抽签系统</title>
+    <title>实时同步抽签系统（自动识别分组）</title>
     <style>
-        /* 样式基本不变，略作精简，保留核心样式 */
         :root {
             --bg: #f0f4f8; --card-bg: #fff; --primary: #4A6CF7; --success: #10b981;
             --danger: #ef4444; --text: #1e293b; --text-secondary: #64748b; --border: #e2e8f0;
@@ -17,7 +16,6 @@
         .header h1 { font-size:1.3rem; display:flex; align-items:center; gap:8px; }
         .btn { padding:10px 18px; border-radius:25px; font-weight:600; cursor:pointer; border:none; font-size:0.9rem; transition:0.2s; }
         .btn-primary { background:var(--primary); color:#fff; }
-        .btn-primary:hover { opacity:0.9; }
         .btn-outline { background:#fff; border:1.5px solid var(--border); }
         .btn-outline:hover { border-color:var(--primary); color:var(--primary); }
         .btn-danger { background:#fff; color:var(--danger); border:1.5px solid #fecaca; }
@@ -35,7 +33,7 @@
         .member-number.drawn { color:#059669; }
         .member-number.pending { color:#94a3b8; font-size:0.8rem; }
         .modal-overlay { position:fixed; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:center; justify-content:center; z-index:1000; backdrop-filter:blur(4px); }
-        .modal { background:#fff; padding:28px; border-radius:16px; width:90%; max-width:400px; box-shadow:0 20px 50px rgba(0,0,0,0.2); }
+        .modal { background:#fff; padding:28px; border-radius:16px; width:90%; max-width:400px; box-shadow:0 20px 50px rgba(0,0,0,0.2); text-align:center; }
         .modal h3 { margin-bottom:16px; }
         .modal input { width:100%; padding:10px 14px; border:1.5px solid var(--border); border-radius:8px; font-size:0.9rem; margin:8px 0; }
         .modal .error { color:var(--danger); font-size:0.8rem; display:none; }
@@ -56,30 +54,18 @@
 
     <div class="container" id="mainContainer"></div>
 
-    <!-- 参与者抽签弹窗 -->
+    <!-- 抽签弹窗（参与者专用） -->
     <div class="modal-overlay" id="drawModal" style="display:none;">
         <div class="modal">
             <h3 id="modalGroupName"></h3>
             <p style="color:#64748b; font-size:0.85rem;" id="modalRangeHint"></p>
-            <div id="drawStep1">
-                <label>请输入你的姓名以验证身份</label>
-                <input type="text" id="participantName" placeholder="输入姓名">
-                <div class="error" id="drawError"></div>
-                <div style="margin-top:16px; text-align:right;">
-                    <button class="btn btn-outline btn-sm" onclick="closeDrawModal()">取消</button>
-                    <button class="btn btn-primary btn-sm" onclick="verifyParticipant()">验证身份</button>
-                </div>
-            </div>
-            <div id="drawStep2" style="display:none; text-align:center;">
-                <p id="welcomeMsg" style="font-size:1.1rem; margin-bottom:20px;"></p>
-                <p style="color:#64748b;">点击下方按钮随机抽取你的序号</p>
-                <button class="btn btn-primary" id="drawButton" onclick="participantDraw()" style="font-size:1.1rem; padding:12px 32px; margin:16px 0;">🎲 抽签</button>
-                <div id="drawResult" style="font-size:1.5rem; font-weight:700; color:#059669; margin-top:8px;"></div>
-            </div>
+            <p id="welcomeMsg" style="font-size:1.1rem; margin:12px 0;"></p>
+            <button class="btn btn-primary" id="drawButton" onclick="participantDraw()" style="font-size:1.1rem; padding:12px 32px; margin:16px 0;">🎲 抽签</button>
+            <div id="drawResult" style="font-size:1.5rem; font-weight:700; color:#059669; margin-top:8px;"></div>
         </div>
     </div>
 
-    <!-- 添加/编辑分组弹窗（管理员） -->
+    <!-- 管理员分组编辑弹窗 -->
     <div class="modal-overlay" id="groupModal" style="display:none;">
         <div class="modal">
             <h3 id="groupModalTitle">添加分组</h3>
@@ -114,15 +100,13 @@
         let currentParticipantGroup = null;
         let currentParticipantMember = null;
 
-        // ========== 云端数据操作 ==========
+        // ========== 云端数据读写 ==========
         async function loadFromCloud() {
             try {
                 const res = await fetch(API_URL, { headers: HEADERS });
                 const json = await res.json();
                 return json.record.groups || [];
             } catch (e) {
-                console.error('加载失败，尝试本地备份', e);
-                // 如果网络失败，尝试从 localStorage 恢复（作为缓存）
                 const cached = localStorage.getItem('lottery_backup');
                 return cached ? JSON.parse(cached) : [];
             }
@@ -135,17 +119,15 @@
                     headers: HEADERS,
                     body: JSON.stringify({ groups: newGroups })
                 });
-                // 同时备份到本地，以防网络波动
                 localStorage.setItem('lottery_backup', JSON.stringify(newGroups));
                 return true;
             } catch (e) {
-                console.error('保存失败', e);
                 showToast('网络错误，保存失败，请重试', true);
                 return false;
             }
         }
 
-        // ========== 抽签逻辑 ==========
+        // ========== 工具函数 ==========
         function shuffleArray(arr) {
             const a = [...arr];
             for (let i = a.length - 1; i > 0; i--) {
@@ -164,7 +146,24 @@
             return all;
         }
 
-        // ========== UI 渲染 ==========
+        function escapeHtml(str) {
+            const div = document.createElement('div');
+            div.textContent = str;
+            return div.innerHTML;
+        }
+
+        function showToast(msg, isError = false) {
+            const existing = document.querySelector('.toast');
+            if(existing) existing.remove();
+            const toast = document.createElement('div');
+            toast.className = 'toast';
+            toast.style.background = isError ? '#dc2626' : '#1e293b';
+            toast.textContent = msg;
+            document.body.appendChild(toast);
+            setTimeout(() => toast.remove(), 2500);
+        }
+
+        // ========== 管理员界面渲染 ==========
         function renderAdmin() {
             document.getElementById('modeTitle').textContent = '管理员后台';
             document.getElementById('adminActions').style.display = 'flex';
@@ -203,43 +202,41 @@
             }).join('');
         }
 
+        // ========== 参与者界面渲染（新版：直接输入姓名） ==========
         function renderParticipant() {
             document.getElementById('modeTitle').textContent = '👤 参与抽签';
             document.getElementById('adminActions').style.display = 'none';
             const container = document.getElementById('mainContainer');
-            container.innerHTML = groups.map(g => {
-                const drawnCount = g.members.filter(m => m.number !== null).length;
-                return `
-                <div class="group-card" style="cursor:pointer;" onclick="openDrawModal('${g.id}')">
-                    <div class="group-card-header">
-                        <strong>${escapeHtml(g.name)}</strong>
-                        <span class="group-range">${g.rangeStart} - ${g.rangeEnd}</span>
+            container.innerHTML = `
+                <div style="max-width:500px; margin:40px auto; text-align:center;">
+                    <div style="background:#fff; padding:32px; border-radius:16px; box-shadow:0 8px 30px rgba(0,0,0,0.08);">
+                        <h2 style="margin-bottom:8px;">🎯 请输入你的姓名</h2>
+                        <p style="color:#64748b; margin-bottom:24px;">系统会自动识别你所在的分组</p>
+                        <input type="text" id="globalNameInput" placeholder="输入姓名" 
+                               style="width:100%; padding:14px; font-size:1.1rem; border:2px solid #e2e8f0; border-radius:12px; text-align:center; outline:none;"
+                               autofocus>
+                        <div id="globalError" style="color:#dc2626; font-size:0.9rem; margin-top:8px; display:none;"></div>
+                        <button class="btn btn-primary" onclick="globalVerify()" 
+                                style="margin-top:20px; font-size:1.1rem; padding:12px 32px; width:100%;">
+                            验证并抽签
+                        </button>
                     </div>
-                    <div style="padding:12px; color:#64748b;">
-                        已抽签：${drawnCount} / ${g.members.length}
+                    <!-- 各组抽签进度展示 -->
+                    <div id="allGroupsSummary" style="margin-top:24px;">
+                        ${groups.map(g => {
+                            const drawn = g.members.filter(m => m.number !== null).length;
+                            return `
+                            <div style="background:#fff; padding:12px 16px; margin-bottom:8px; border-radius:8px; display:flex; justify-content:space-between; border-left:4px solid ${drawn === g.members.length ? '#10b981' : '#e2e8f0'};">
+                                <span>${g.name}</span>
+                                <span style="color:#64748b;">已抽 ${drawn}/${g.members.length}</span>
+                            </div>`;
+                        }).join('')}
                     </div>
-                </div>`;
-            }).join('');
+                </div>
+            `;
         }
 
-        function escapeHtml(str) {
-            const div = document.createElement('div');
-            div.textContent = str;
-            return div.innerHTML;
-        }
-
-        function showToast(msg, isError = false) {
-            const existing = document.querySelector('.toast');
-            if(existing) existing.remove();
-            const toast = document.createElement('div');
-            toast.className = 'toast';
-            toast.style.background = isError ? '#dc2626' : '#1e293b';
-            toast.textContent = msg;
-            document.body.appendChild(toast);
-            setTimeout(() => toast.remove(), 2500);
-        }
-
-        // ========== 管理员操作（均需保存到云端） ==========
+        // ========== 管理员操作函数 ==========
         window.addMembers = async function(groupId) {
             const input = document.getElementById('addInput_' + groupId);
             const raw = input.value.trim();
@@ -281,9 +278,7 @@
             const shuffled = shuffleArray(available);
             let idx = 0;
             group.members.forEach(m => {
-                if (m.number === null) {
-                    m.number = shuffled[idx++];
-                }
+                if (m.number === null) m.number = shuffled[idx++];
             });
             if (await saveToCloud(groups)) {
                 renderAdmin();
@@ -299,16 +294,15 @@
 
         window.drawAllGroups = async function() {
             for (let g of groups) {
-                const rangeSize = g.rangeEnd - g.rangeStart + 1;
-                if (g.members.length > rangeSize) {
+                if (g.members.length > (g.rangeEnd - g.rangeStart + 1)) {
                     showToast(`分组【${g.name}】人数超出范围`, true);
                     return;
                 }
             }
             for (let g of groups) {
                 const available = getAvailableNumbers(g);
-                const needCount = g.members.filter(m => m.number === null).length;
-                if (available.length < needCount) {
+                const need = g.members.filter(m => m.number === null).length;
+                if (available.length < need) {
                     showToast(`分组【${g.name}】可用号码不足`, true);
                     return;
                 }
@@ -330,7 +324,7 @@
             if (await saveToCloud(groups)) renderAdmin();
         };
 
-        // 分组管理
+        // 分组编辑弹窗
         let editingGroupId = null;
         window.openAddGroupModal = function() {
             editingGroupId = null;
@@ -365,9 +359,7 @@
             }
             if (editingGroupId) {
                 const g = groups.find(x => x.id === editingGroupId);
-                g.name = name;
-                g.rangeStart = start;
-                g.rangeEnd = end;
+                g.name = name; g.rangeStart = start; g.rangeEnd = end;
             } else {
                 groups.push({ id: Date.now().toString(), name, rangeStart: start, rangeEnd: end, members: [] });
             }
@@ -377,85 +369,69 @@
             }
         };
 
-        // 生成参与者链接
         window.copyParticipantLink = function() {
             const url = window.location.origin + window.location.pathname + '?mode=draw';
             navigator.clipboard.writeText(url).then(() => showToast('参与者链接已复制'))
                 .catch(() => prompt('请手动复制:', url));
         };
 
-        // ========== 参与者抽签 ==========
-        window.openDrawModal = async function(groupId) {
-            // 每次打开弹窗前，从云端重新加载最新数据，确保看到最新状态
-            groups = await loadFromCloud();
-            const group = groups.find(g => g.id === groupId);
-            if (!group) return;
-            currentParticipantGroup = group;
-            currentParticipantMember = null;
-            document.getElementById('modalGroupName').textContent = group.name;
-            document.getElementById('modalRangeHint').textContent = `序号范围：${group.rangeStart} - ${group.rangeEnd}`;
-            document.getElementById('drawStep1').style.display = 'block';
-            document.getElementById('drawStep2').style.display = 'none';
-            document.getElementById('participantName').value = '';
-            document.getElementById('drawError').style.display = 'none';
-            document.getElementById('drawResult').textContent = '';
-            document.getElementById('drawModal').style.display = 'flex';
-            // 重新渲染参与者界面（更新已抽签人数）
-            renderParticipant();
-        };
-
-        window.closeDrawModal = function() {
-            document.getElementById('drawModal').style.display = 'none';
-        };
-
-        window.verifyParticipant = async function() {
-            const name = document.getElementById('participantName').value.trim();
-            const errorEl = document.getElementById('drawError');
+        // ========== 参与者全局验证 ==========
+        window.globalVerify = async function() {
+            const name = document.getElementById('globalNameInput').value.trim();
+            const errorEl = document.getElementById('globalError');
             if (!name) {
                 errorEl.textContent = '请输入姓名';
                 errorEl.style.display = 'block';
                 return;
             }
-            // 重新获取最新数据，防止期间有更新
+            // 重新拉取最新数据
             groups = await loadFromCloud();
-            const group = groups.find(g => g.id === currentParticipantGroup.id);
-            if (!group) return;
-            const member = group.members.find(m => m.name === name);
-            if (!member) {
-                errorEl.textContent = '该分组中没有此姓名，请确认';
+            let foundGroup = null;
+            let foundMember = null;
+            for (let group of groups) {
+                const member = group.members.find(m => m.name === name);
+                if (member) {
+                    if (foundGroup) {
+                        errorEl.textContent = '姓名在多个分组中存在，请联系管理员确认';
+                        errorEl.style.display = 'block';
+                        return;
+                    }
+                    foundGroup = group;
+                    foundMember = member;
+                }
+            }
+            if (!foundGroup) {
+                errorEl.textContent = '未找到该姓名，请确认是否已录入';
                 errorEl.style.display = 'block';
                 return;
             }
-            if (member.number !== null) {
-                errorEl.textContent = '你已经抽过签了，号码是 ' + member.number;
+            if (foundMember.number !== null) {
+                errorEl.textContent = `你已抽过签，号码是 ${foundMember.number}`;
                 errorEl.style.display = 'block';
                 return;
             }
-            currentParticipantMember = member;
-            currentParticipantGroup = group; // 更新引用
-            document.getElementById('drawStep1').style.display = 'none';
-            document.getElementById('drawStep2').style.display = 'block';
-            document.getElementById('welcomeMsg').textContent = `欢迎，${name}！`;
+            // 验证通过，显示抽签弹窗
+            currentParticipantGroup = foundGroup;
+            currentParticipantMember = foundMember;
+            document.getElementById('modalGroupName').textContent = foundGroup.name;
+            document.getElementById('modalRangeHint').textContent = `序号范围：${foundGroup.rangeStart} - ${foundGroup.rangeEnd}`;
+            document.getElementById('welcomeMsg').textContent = `欢迎，${name}！（${foundGroup.name}）`;
             document.getElementById('drawResult').textContent = '';
             document.getElementById('drawButton').disabled = false;
+            document.getElementById('drawModal').style.display = 'flex';
         };
 
+        // 参与者实际抽签
         window.participantDraw = async function() {
-            // 抽签前再次从云端获取最新数据，避免覆盖他人的抽签结果
             groups = await loadFromCloud();
             const group = groups.find(g => g.id === currentParticipantGroup.id);
             if (!group) return;
             const member = group.members.find(m => m.name === currentParticipantMember.name);
-            if (!member) {
-                showToast('身份信息已变更，请重新验证', true);
-                return;
-            }
-            if (member.number !== null) {
-                document.getElementById('drawResult').textContent = '你已经抽过号了：' + member.number;
+            if (!member || member.number !== null) {
+                document.getElementById('drawResult').textContent = '你已经抽过号了：' + (member ? member.number : '');
                 document.getElementById('drawButton').disabled = true;
                 return;
             }
-
             const available = getAvailableNumbers(group);
             if (available.length === 0) {
                 showToast('该组所有号码已被抽完', true);
@@ -463,25 +439,22 @@
             }
             const picked = available[Math.floor(Math.random() * available.length)];
             member.number = picked;
-            
             if (await saveToCloud(groups)) {
                 document.getElementById('drawResult').textContent = `你抽到了 ${picked} 号！`;
                 document.getElementById('drawButton').disabled = true;
-                // 延迟关闭，同时刷新参与者列表
                 setTimeout(() => {
-                    closeDrawModal();
-                    renderParticipant();
+                    document.getElementById('drawModal').style.display = 'none';
+                    renderParticipant(); // 刷新进度
                 }, 2500);
             } else {
-                // 保存失败，回滚
                 member.number = null;
                 showToast('抽签失败，请重试', true);
             }
         };
 
-        // 弹窗点击遮罩关闭
+        // 弹窗关闭事件
         document.getElementById('drawModal').addEventListener('click', function(e) {
-            if (e.target === this) closeDrawModal();
+            if (e.target === this) document.getElementById('drawModal').style.display = 'none';
         });
         document.getElementById('groupModal').addEventListener('click', function(e) {
             if (e.target === this) closeGroupModal();
@@ -490,22 +463,19 @@
         // ========== 初始化 ==========
         async function init() {
             groups = await loadFromCloud();
-            if (groups.length === 0) {
-                // 如果是全新 Bin，写入示例分组
+            if (groups.length === 0 && mode === 'admin') {
+                // 首次运行，创建示例分组
                 groups = [
-                    { id: '1', name: '第一组', rangeStart: 1, rangeEnd: 10, members: [
-                        { name: '张三', number: null }, { name: '李四', number: null }
-                    ]},
-                    { id: '2', name: '第二组', rangeStart: 11, rangeEnd: 20, members: [
-                        { name: '王五', number: null }
-                    ]}
+                    { id: '1', name: '第一组', rangeStart: 1, rangeEnd: 10, members: [] }
                 ];
                 await saveToCloud(groups);
             }
-            if (mode === 'admin') renderAdmin();
-            else renderParticipant();
+            if (mode === 'admin') {
+                renderAdmin();
+            } else {
+                renderParticipant();
+            }
         }
-
         init();
     </script>
 </body>
