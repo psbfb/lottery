@@ -94,7 +94,7 @@
             'Content-Type': 'application/json',
             'X-Master-Key': MASTER_KEY
         };
-        const CACHE_KEY = 'lottery_stable_backup_v2';
+        const CACHE_KEY = 'lottery_stable_backup_v3';
 
         let groups = [];
         const urlParams = new URLSearchParams(window.location.search);
@@ -223,7 +223,7 @@
                         `).join('')}
                     </ul>
                     <div style="padding:12px; border-top:1px solid #f1f5f9; display:flex; gap:8px;">
-                        <input type="text" placeholder="批量添加企业/团队" id="addInput_${g.id}" 
+                        <input type="text" placeholder="批量添加：用逗号、顿号或换行分隔" id="addInput_${g.id}" 
                             style="flex:1; padding:6px; border:1px solid #ddd; border-radius:20px; padding-left:12px;">
                         <button class="btn btn-primary btn-sm" onclick="addMembers('${g.id}')">添加</button>
                         <button class="btn btn-outline btn-sm" onclick="drawGroup('${g.id}')">抽号</button>
@@ -271,7 +271,13 @@
             const input = document.getElementById('addInput_' + groupId);
             const raw = input.value.trim();
             if (!raw) return;
-            const names = raw.split(/[,，、\s]+/).filter(n => n);
+            
+            // ★ 修改点：只以逗号、顿号、换行为分隔符，不再按空格拆分
+            const hasDelimiter = /[,，、\n]/.test(raw);
+            const names = hasDelimiter 
+                ? raw.split(/[,，、\n]+/).map(n => n.trim()).filter(n => n)
+                : [raw];
+            
             const group = groups.find(g => g.id === groupId);
             if (!group) return;
             names.forEach(name => {
@@ -282,6 +288,7 @@
             input.value = '';
             await saveToCloud(groups);
             renderAdmin();
+            showToast(`已添加 ${names.length} 个单位`);
         };
 
         window.removeMember = async function(groupId, index) {
